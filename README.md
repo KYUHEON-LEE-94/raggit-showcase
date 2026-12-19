@@ -35,7 +35,7 @@ Nothing is uploaded and no data leaves the building.
 
 **https://raggit-site.vercel.app** is a fictional academy homepage with raggit attached by one script line.
 Press **⌘K** / **Ctrl+K**, type `수강료 환불` or `테스트`, then **Shift+Enter** to ask the AI.
-The server behind it is a free Oracle Cloud ARM instance (2 cores, 12 GB, no GPU) published through a Cloudflare Tunnel, running the 3B model: search is instant, AI answers take 15–35 s (about a minute when the model is cold). If the server is unreachable, the page switches to a screenshot tour by itself.
+The server behind it is a free Oracle Cloud ARM instance (2 cores, 12 GB, no GPU) published through a Cloudflare Tunnel, running gemma3 4B: search is instant, AI answers take 30–60 s (about 90 s when the model is cold). If the server is unreachable, the page switches to a screenshot tour by itself.
 All documents and rows are fictional.
 
 ## Architecture
@@ -104,8 +104,8 @@ not a guarantee for a customer's 24 GB x86 mini PC. Single request and warm mode
 | 1 AI answer + 29 keyword searches | all HTTP 200, searches p50 309 ms — searching is not blocked by an answer |
 | 30 simultaneous AI requests | 1 answered, 29 rejected fast with 429 + `Retry-After` |
 | Retrieval regression set | 36/36 (keyword, synonym, multi-term, no-result, group, paraphrase) |
-| Public demo server, Oracle Cloud ARM (Neoverse-N1, 2 cores, 12 GB) | Prompt reading 5.5 → 21 tokens/s (3B) by upgrading Ollama 0.6.8 → 0.40 · AI answer 3B: 15–35 s warm, ~65 s cold · 7B: 70–150 s |
-| Automated tests | 120 pytest tests, no Ollama or MySQL needed (fake embedder and chat model) |
+| Public demo server, Oracle Cloud ARM (Neoverse-N1, 2 cores, 12 GB) | Prompt reading 5.5 → 21 tokens/s (3B) by upgrading Ollama 0.6.8 → 0.40 · answers: qwen2.5 3B 15–35 s, gemma3 4B 30–65 s (demo), qwen2.5 7B 70–150 s |
+| Automated tests | 121 pytest tests, no Ollama or MySQL needed (fake embedder and chat model) |
 
 **What the numbers changed**
 - **Profile before optimizing.** Answers took 46 s. Timing each phase showed the CPU spent most of it *reading* the
@@ -116,8 +116,14 @@ not a guarantee for a customer's 24 GB x86 mini PC. Single request and warm mode
   3 GB of their 11.6 GB limit. The same model on a GPU answered about 5× faster — so the upgrade to offer is a GPU, not memory.
 - **Check the runtime before shrinking the model.** On the cloud ARM demo server a 7B answer took about 5 minutes.
   Timing the model server directly showed prompt reading at 5.5 tokens/s even for 3B; the same weights on a newer Ollama
-  read 21 tokens/s on the same 2 cores — 4× from a version change alone. Only then was the demo moved to 3B, because
-  2 cores are half of what the product targets; the product default stays 7B.
+  read 21 tokens/s on the same 2 cores — 4× from a version change alone. Only then was the model size chosen for
+  2 cores, which is half of what the product targets; the product default stays 7B.
+- **A wrong answer is a test case, not a prompt tweak.** "결석하면 보강?" was answered "yes" although the source gives
+  make-up classes only for teacher cancellations. I ran each fix against the real search context on the demo server:
+  a case rule, quote-first, few-shot examples and near-duplicate removal all left qwen2.5 3B and 7B answering "yes".
+  Since every prompt failed on both sizes, it was a model limit; gemma3 4B with two rules (decide which case the
+  question is about; list every tier of a rule) answered all four check questions correctly. The closing rule also had
+  to drop the word "concise", which made the 4B model cut the refund tiers. A regression test keeps the rules in place.
 - **Rows don't size the machine, models do.** 100,000 rows add about 0.5 GB of index; the two models take 7.3 GB.
 
 ## Problems found along the way
@@ -132,7 +138,7 @@ not a guarantee for a customer's 24 GB x86 mini PC. Single request and warm mode
 | Searching "선생" did not find "강사" | Missing synonyms | Audited 146 domain terms against the synonym groups: gaps 75 → 9; synonyms apply at query time, so no re-indexing |
 | 7B answers took ~5 min on the cloud demo server | Ollama 0.6.8 read prompts at 5.5 tokens/s on ARM Neoverse-N1 | Server-only override to Ollama 0.40 (4× faster) and the 3B model for the 2-core demo |
 | Demo went down whenever the laptop slept | The demo server was a MacBook | Moved to an Oracle Cloud Always Free ARM instance; a scripted deploy copies the code, index and settings |
-| "결석하면 보강?" was answered "yes" (open) | The document says make-up classes are for teacher cancellations and absent students get recordings; both 3B and 7B merged the two | Open: answer-prompt rule for conditional policies, plus a regression question |
+| "결석하면 보강?" was answered "yes" | The source gives make-up classes for teacher cancellations and recordings for absences; qwen2.5 3B and 7B merged the two under every prompt tried | Two prompt rules (pick the case, list every tier) + gemma3 4B for the demo; regression test. Product default still under evaluation |
 | A semantic-only result looked like a keyword hit | Vector search found related text without the typed word | Label such results "관련 자료" instead of highlighting |
 
 ## Operations and installation
